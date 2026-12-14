@@ -1,8 +1,10 @@
 name: Dependabot Auto-merge
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: ['Build and Test']
+    types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -10,21 +12,59 @@ permissions:
 
 jobs:
   enable-auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'main' && !github.event.pull_request.draft
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Enable auto-merge for patch and minor updates
-        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr merge --auto --squash "$PR_URL"
+      - name: Enable auto-merge for verified Dependabot PRs
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          expected_sha=""
+          if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
+            expected_sha="$(jq -er '.workflow_run.head_sha' "$GITHUB_EVENT_PATH")"
+          fi
+          export EXPECTED_SHA="$expected_sha"
+
+          candidates="$(gh api --paginate \
+            "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" \
+            --jq '.[] | select(.user.login == "dependabot[bot]") | .number')"
+          if [ -z "$candidates" ]; then
+            echo "No open Dependabot PRs targeting main." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          while IFS= read -r number; do
+            [ -n "$number" ] || continue
+            pr="$(gh api "repos/$GH_REPO/pulls/$number")"
+            eligible="$(jq -r '
+              .state == "open" and
+              .draft == false and
+              .user.login == "dependabot[bot]" and
+              .user.type == "Bot" and
+              .base.ref == "main" and
+              .base.repo.full_name == env.GH_REPO and
+              .head.repo.full_name == env.GH_REPO and
+              (env.EXPECTED_SHA == "" or .head.sha == env.EXPECTED_SHA)
+            ' <<< "$pr")"
+            if [ "$eligible" != "true" ]; then
+              echo "Skipping ineligible or stale PR #$number." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            if jq -e '.auto_merge != null' <<< "$pr" > /dev/null; then
+              echo "Auto-merge already enabled for PR #$number." >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            sha="$(jq -er '.head.sha' <<< "$pr")"
+            gh pr merge "$number" --auto --squash --match-head-commit "$sha"
+            echo "Requested auto-merge for PR #$number at $sha." >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$candidates"

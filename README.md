@@ -143,6 +143,14 @@ git push origin v1.0.0
 
 After the tests and isolated executable checks pass, GitHub Actions creates ZIPs containing binaries, configuration examples, license notices, and checksums. The release includes the matching application source; `BUN_LICENSE.md` in each ZIP describes Bun's linked libraries and how to rebuild its LGPL components. To compile with a modified Bun runtime, add `--compile-executable-path=/path/to/bun` to the build command.
 
+### Dependency maintenance
+
+Dependabot checks Bun dependencies, GitHub Actions, and Docker images weekly. Minor and patch updates are grouped per ecosystem; major updates stay separate, except CodeQL actions stay together across all versions. Security fixes are grouped separately per ecosystem and are not held for the weekly schedule. `bun audit` remains a required CI check for Bun dependency vulnerabilities.
+
+All Dependabot updates, including majors, are eligible for squash automerge without manual approval. Main's required checks enforce tests (including lint, typechecking, and dependency audit), both CodeQL analyses, Docker, and all five executable builds. Failing checks or merge conflicts still need attention; passing CI cannot guarantee that a major upgrade has no runtime breaking changes.
+
+The **Dependabot Auto-merge** workflow runs after successful **Build and Test** PR runs. Its privileged job only reads GitHub metadata and requests automerge; it never checks out or executes PR code. After installing this workflow on `main`, use **Actions → Dependabot Auto-merge → Run workflow** on `main` to reconcile existing open Dependabot PRs or recover a missed run. This can immediately merge a PR whose required checks have already passed.
+
 ## Credits
 
 Artwork by [T44 Productions](https://www.t44.productions/home), licensed [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/). Code is licensed under [ISC](LICENSE).

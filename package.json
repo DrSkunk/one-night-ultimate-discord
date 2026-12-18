@@ -41,7 +41,7 @@
     "@types/bun": "^1.4.5",
     "husky": "^9",
     "lint-staged": "^17.7.0",
-    "oxlint": "^1.97.0",
+    "oxlint": "^1.98.0",
     "prettier": "^3",
     "typescript": "~7.0.2"
   },
